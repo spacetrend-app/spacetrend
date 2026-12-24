@@ -1,15 +1,23 @@
 #!/bin/bash
 set -e
-APP_DIR="/usr/local/@APPID@"
+
+# dpkg also removes the link when TOS maps the app folder to a data volume with one,
+# so the documented physical folder of this app is cleaned as well.
+clean() {
+    for dir in "/usr/local/@APPID@" /Volume[0-9]*/@apps/@APPID@; do
+        [ -d "$dir" ] || continue
+        rm -f "$dir/index.html" "$dir/app.js" "$dir/styles.css"
+        # The history is deleted on purge only, never on remove or upgrade.
+        if [ "$1" = "purge" ]; then
+            rm -rf "$dir/data" "$dir/logs"
+        fi
+        rmdir "$dir/logs" "$dir" 2>/dev/null || true
+    done
+}
 
 if [ "$1" = "remove" ] || [ "$1" = "purge" ]; then
-    rm -f "$APP_DIR/index.html" "$APP_DIR/app.js" "$APP_DIR/styles.css" "/var/api/@APPID@.sock"
-    rmdir "$APP_DIR/logs" 2>/dev/null || true
-fi
-# The history is deleted on purge only, never on remove or upgrade.
-if [ "$1" = "purge" ]; then
-    rm -rf "$APP_DIR/data" "$APP_DIR/logs"
-    rmdir "$APP_DIR" 2>/dev/null || true
+    rm -f "/var/api/@APPID@.sock"
+    clean "$1"
 fi
 systemctl daemon-reload 2>/dev/null || true
 exit 0

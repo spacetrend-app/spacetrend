@@ -146,6 +146,7 @@ class LifecycleTest(NasCase):
     def run_script(self, name, *args):
         text = self.scripts[name][1].decode()
         text = text.replace("/usr/local", f"{self.prefix}/usr/local").replace("/var/api", f"{self.prefix}/var/api")
+        text = text.replace("/Volume", f"{self.prefix}/Volume")
         self.log.write_text("")
         subprocess.run(["/bin/bash", "-c", text, name, *args], check=True, env=self.env)
         return self.log.read_text().splitlines()
@@ -185,6 +186,22 @@ class LifecycleTest(NasCase):
         self.assertEqual(history.read_text(), "history")
         self.run_script("postrm", "purge")
         self.assertFalse((self.base / "data").exists())
+
+    def test_removal_also_cleans_the_volume_after_dpkg_dropped_the_link(self):
+        real = self.prefix / "Volume1/@apps" / self.app["id"]
+        other = self.prefix / "Volume1/@apps/other/data"
+        for folder in (real / "data", real / "logs", other):
+            folder.mkdir(parents=True)
+        (real / "index.html").write_text("page")
+        (real / "data/spacetrend.db").write_text("history")
+        self.run_script("postrm", "upgrade", "1.0.1")
+        self.assertTrue((real / "index.html").exists())
+        self.run_script("postrm", "remove")
+        self.assertEqual([p.name for p in real.iterdir()], ["data"])
+        self.assertEqual((real / "data/spacetrend.db").read_text(), "history")
+        self.run_script("postrm", "purge")
+        self.assertFalse(real.exists())
+        self.assertTrue(other.is_dir())
 
     def test_the_data_folder_is_handed_over_through_a_linked_app_folder(self):
         groups = [g for g in os.getgroups() if g != os.stat(self.folder).st_gid]

@@ -136,6 +136,7 @@ Python standard library only. No dpkg is needed to build.
 
 ```bash
 python3 -m unittest discover -s tests   # tests
+tests/ubuntu_install.sh                 # real installation; for a CI runner only
 python3 build.py                        # dist/*.deb and dist/*.sha256
 python3 tools/demo.py                   # local page with simulated data
 ```
@@ -149,23 +150,29 @@ Packages built twice with the same Python/liblzma are byte-identical; set
 
 ### Expected lintian deviations
 
-`lintian` has not been run yet. These tags are expected from general knowledge of the tool,
-and are to be confirmed and then suppressed one by one:
+`lintian` on Ubuntu 22.04 reports only these tags:
 
-- `dir-in-usr-local`, `file-in-usr-local`: TOS requires every app below `/usr/local/<id>/`.
+- `dir-in-usr-local`, `file-in-usr-local`, `file-in-unusual-dir`: TOS requires every app below `/usr/local/<id>/`.
 - `no-copyright-file`, `no-changelog`: the TOS guide forbids files outside the app folder,
   so nothing can be placed in `/usr/share/doc`. The license is `LICENSE` in the app folder.
+- `maintainer-script-calls-systemctl`: the scripts follow the TOS guide.
+
+### What has been tested on Ubuntu 22.04
+
+`.github/workflows/ubuntu-test.yml` runs on x86_64 and aarch64 with Python 3.10 and systemd 249:
+unit tests, installation with dpkg, `systemd-analyze verify`, start, scans, a comparison over
+a day, restart, upgrade, removal, reinstallation and purge. It runs once with a plain app
+folder and once with links like those described for TOS. The test itself creates the app user
+and registers the service unit, which TOS is documented to do.
 
 ### What has not been tested
 
 - Anything on TOS: installation, start, upgrade, removal, the proxy, login expiry, the
   read-only grant, reading Btrfs volumes, the icon, start after a reboot, and whether App
   Center removes or purges a package (the history is only deleted on purge).
-- The 256 MB memory limit under systemd. On macOS, comparing two scans in which 150,000
+- A large scan under the 256 MB memory limit. On macOS, comparing two scans in which 150,000
   large files and 150,000 folders were renamed peaked at about 50 MB.
-- `lintian`, `systemd-analyze verify`, installation with dpkg, and the official self-test
-  tool, which all need Linux.
-- Python 3.10 itself and an aarch64 machine.
+- The official self-test tool.
 - The App Center texts were translated by machine and not reviewed by native speakers.
 
 ## Support
