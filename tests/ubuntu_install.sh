@@ -4,7 +4,7 @@
 #   sudo tests/ubuntu_install.sh <package.deb> <newer package.deb> plain|linked
 # "linked" imitates TOS: the app folder is a link to a data volume and /var/api a link to /tmp/api.
 set -euo pipefail
-DEB=$1 NEWER=$2 LAYOUT=$3 ID=spacetrend DIR=/usr/local/spacetrend SOCK=/var/api/spacetrend.sock
+DEB=$1 NEWER=$2 LAYOUT=$3 ID=spacetrend DIR=/usr/local/spacetrend REAL=/usr/local/spacetrend SOCK=/var/api/spacetrend.sock
 [ "${CI:-}" = true ] || { echo "refusing to run outside CI"; exit 1; }
 
 FAILED=0
@@ -37,8 +37,8 @@ head -c 30000000 /dev/zero > /Volume1/photos/2026/a.bin
 head -c 1000 /dev/zero > /Volume1/private/secret.txt
 chmod 755 /Volume1 /Volume1/photos /Volume1/photos/2026; chmod 700 /Volume1/private
 if [ "$LAYOUT" = linked ]; then
-    mkdir -p "/Volume1/@apps/$ID" /tmp/api; chmod 1777 /tmp/api
-    ln -s "/Volume1/@apps/$ID" $DIR; ln -s /tmp/api /var/api
+    REAL="/Volume1/@apps/$ID"; mkdir -p "$REAL" /tmp/api; chmod 1777 /tmp/api
+    ln -s "$REAL" $DIR; ln -s /tmp/api /var/api
 else
     mkdir -p /var/api; chmod 1777 /var/api
 fi
@@ -61,8 +61,18 @@ fi
 
 echo "== scan"
 api GET settings | python3 -m json.tool | head -40
-api POST settings '{"shares": ["Volume1/photos"], "large_mb": 1}'; echo
+api POST settings '{"shares": ["/Volume1/photos"], "large_mb": 1}'; echo
 check "first scan finishes" scan
+# Comparisons need a day between two scans, so the first ones are moved back in time
+systemctl stop $ID
+python3 - "$REAL/data/$ID.db" <<'PY'
+import sqlite3, sys
+db = sqlite3.connect(sys.argv[1])
+with db:
+    db.execute("UPDATE scans SET started=started-90000, finished=finished-90000")
+    db.execute("UPDATE volume_samples SET ts=ts-90000")
+PY
+chown $ID:$ID "$REAL"/data/*; systemctl start $ID; check "answers after the clock change" up
 head -c 50000000 /dev/zero > /Volume1/photos/2026/b.bin; chmod 644 /Volume1/photos/2026/*
 check "second scan finishes" scan
 api GET status | python3 -m json.tool | head -60
@@ -77,7 +87,7 @@ OLD=$(version)
 check "dpkg upgrades the package" dpkg -i "$NEWER"
 check "answers after the upgrade" up
 [ "$(version)" != "$OLD" ] && ok "new version is running ($OLD -> $(version))" || bad "new version is running"
-api GET settings | grep -q '"shares": \["Volume1/photos"\]' && ok "settings survive the upgrade" || bad "settings survive the upgrade"
+api GET settings | grep -q '"shares": \["/Volume1/photos"\]' && ok "settings survive the upgrade" || bad "settings survive the upgrade"
 systemctl show $ID -p NRestarts -p MemoryCurrent -p MemoryMax
 journalctl -u $ID --no-pager | tail -30
 
@@ -85,10 +95,15 @@ echo "== remove and purge"
 check "dpkg removes the package" dpkg --remove $ID
 systemctl is-active $ID >/dev/null 2>&1 && bad "service is stopped" || ok "service is stopped"
 [ -e $SOCK ] && bad "socket is gone" || ok "socket is gone"
-[ -s $DIR/data/$ID.db ] && ok "history is kept on remove" || bad "history is kept on remove"
-check "dpkg purges the package" dpkg --purge $ID
-[ -e $DIR/data ] && bad "history is deleted on purge" || ok "history is deleted on purge"
-echo "left in the app folder:"; ls -laR $DIR/ 2>/dev/null || echo "(nothing)"
+[ -s "$REAL/data/$ID.db" ] && ok "history is kept on remove" || bad "history is kept on remove"
+[ -e $DIR ] && echo "app folder path still exists" || echo "dpkg removed the app folder path"
+[ $REAL = $DIR ] || [ -L $DIR ] || ln -s "$REAL" $DIR      # TOS prepares the folder again
+check "dpkg installs it again" dpkg -i "$NEWER"
+check "answers after the new installation" up
+api GET settings | grep -q '"shares": \["/Volume1/photos"\]' && ok "history is used again" || bad "history is used again"
+dpkg --remove $ID; check "dpkg purges the package" dpkg --purge $ID
+[ -e "$REAL/data" ] && bad "history is deleted on purge" || ok "history is deleted on purge"
+echo "left in the app folder:"; ls -laR "$REAL/" 2>/dev/null || echo "(nothing)"
 rm -f /run/systemd/system/$ID.service; systemctl daemon-reload
 [ -z "$(find /etc/systemd /run/systemd/system -name "*$ID*")" ] && ok "no systemd links are left" || bad "no systemd links are left"
 exit $FAILED
