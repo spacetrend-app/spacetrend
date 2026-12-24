@@ -43,11 +43,17 @@ else
     mkdir -p /var/api; chmod 1777 /var/api
 fi
 
+# The guide forbids a package to put units into /etc/systemd/system: TOS registers the one in the app folder.
+# How and when TOS does that is not documented; this link only stands in for it.
+ln -s "$DIR/init.d/$ID.service" /run/systemd/system/$ID.service
+
 echo "== install"
 check "dpkg installs the package" dpkg -i "$DEB"
 check "unit file passes systemd-analyze" systemd-analyze verify $DIR/init.d/$ID.service
 check "service is enabled" systemctl is-enabled $ID
-check "service answers on its socket" up
+if up; then ok "service answers on its socket"; else
+    bad "service answers on its socket"; systemctl status $ID --no-pager || true; journalctl -u $ID --no-pager | tail -30; exit 1
+fi
 [ "$(ps -o user:32= -p "$(systemctl show $ID -p MainPID --value)")" = $ID ] && ok "runs as its own user" || bad "runs as its own user"
 [ "$(code index.html)" = 200 ] && ok "page is served" || bad "page is served"
 [ "$(code status)" = 401 ] && ok "refuses requests without a session" || bad "refuses requests without a session"
@@ -83,5 +89,6 @@ systemctl is-active $ID >/dev/null 2>&1 && bad "service is stopped" || ok "servi
 check "dpkg purges the package" dpkg --purge $ID
 [ -e $DIR/data ] && bad "history is deleted on purge" || ok "history is deleted on purge"
 echo "left in the app folder:"; ls -laR $DIR/ 2>/dev/null || echo "(nothing)"
-systemctl list-unit-files | grep $ID && bad "unit is gone" || ok "unit is gone"
+rm -f /run/systemd/system/$ID.service; systemctl daemon-reload
+[ -z "$(find /etc/systemd /run/systemd/system -name "*$ID*")" ] && ok "no systemd links are left" || bad "no systemd links are left"
 exit $FAILED

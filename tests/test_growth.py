@@ -246,7 +246,7 @@ class HistoryTest(NasCase):
     def test_size_limit_drops_the_oldest_scans_first(self):
         self.open_store()
         for day in range(12):
-            for number in range(40):
+            for number in range(150):       # enough rows to outweigh the fixed size of a database
                 self.write(self.photos / f"{number}/f.bin", 0.005 * (1 + (day + number) % 3))
             self.scan(day=day)
         with self.store.db() as db:

@@ -17,8 +17,6 @@ jobs:
       - uses: actions/checkout@v7
       - name: Unit tests with the system Python 3.10
         run: /usr/bin/python3 -m unittest discover -s tests 2>&1 | tail -40; exit ${PIPESTATUS[0]}
-      - run: /usr/bin/python3 tests/diag.py
-        if: always()
       - name: Build this version and a newer one
         if: always()
         run: |
