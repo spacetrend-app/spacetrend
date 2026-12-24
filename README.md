@@ -1,6 +1,6 @@
 # SpaceTrend
 
-> Status: not submitted and not yet tested on a TerraMaster NAS. See
+> Status: first release, tested on Ubuntu 22.04 but not yet on a TerraMaster NAS. See
 > [What has not been tested](#what-has-not-been-tested).
 
 ## Overview
@@ -177,7 +177,7 @@ and registers the service unit, which TOS is documented to do.
 
 ## Support
 
-- Issue tracker: the repository this file belongs to (address to be added on publication)
+- Issue tracker: https://github.com/spacetrend-app/spacetrend/issues
 
 ## Changelog
 
