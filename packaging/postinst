@@ -1,0 +1,29 @@
+#!/bin/bash
+set -e
+APP_DIR="/usr/local/@APPID@"
+UNIT="@APPID@.service"
+
+warn() { echo "@APPID@: $1" >&2; }
+
+case "$1" in
+configure)
+    mkdir -p "$APP_DIR/data" "$APP_DIR/logs"
+    mkdir -p /var/api || warn "/var/api is not available yet"
+    # tar needs the bzip2 program; Python, which the app needs anyway, does not
+    tar -xjf "$APP_DIR/webui.bz2" -C "$APP_DIR" \
+        || python3 -I -m tarfile -e "$APP_DIR/webui.bz2" "$APP_DIR" \
+        || warn "could not unpack the page"
+    # -H: TOS may map the app folder to a data volume with a symbolic link
+    chown -RH "@APPID@:@APPID@" "$APP_DIR" || warn "could not hand $APP_DIR to the app user"
+    systemctl daemon-reload || true
+    systemctl enable "$UNIT" || true
+    # restart, not start: after an upgrade the old process must not keep running
+    systemctl restart "$UNIT" || warn "the service did not start"
+    ;;
+abort-upgrade|abort-remove|abort-deconfigure)
+    # prerm has already stopped the service, but this version stays installed
+    systemctl enable "$UNIT" || true
+    systemctl start "$UNIT" || warn "the service did not start"
+    ;;
+esac
+exit 0

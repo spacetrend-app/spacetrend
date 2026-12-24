@@ -1,0 +1,15 @@
+#!/bin/bash
+set -e
+APP_DIR="/usr/local/@APPID@"
+
+if [ "$1" = "remove" ] || [ "$1" = "purge" ]; then
+    rm -f "$APP_DIR/index.html" "$APP_DIR/app.js" "$APP_DIR/styles.css" "/var/api/@APPID@.sock"
+    rmdir "$APP_DIR/logs" 2>/dev/null || true
+fi
+# The history is deleted on purge only, never on remove or upgrade.
+if [ "$1" = "purge" ]; then
+    rm -rf "$APP_DIR/data" "$APP_DIR/logs"
+    rmdir "$APP_DIR" 2>/dev/null || true
+fi
+systemctl daemon-reload 2>/dev/null || true
+exit 0

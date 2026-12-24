@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+<meta name="spacetrend" content="@APPID@">
+<title>SpaceTrend</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="./styles.css?v=@VERSION@">
+<script src="./app.js?v=@VERSION@" defer></script>
+</head>
+<body>
+<header>
+  <h1>SpaceTrend</h1>
+  <p id="scan-line" role="status"></p>
+  <button id="scan" type="button"></button>
+  <button id="open-settings" type="button"></button>
+  <select id="language" aria-label="Language">
+    <option value="en">English</option>
+    <option value="zh">简体中文</option>
+  </select>
+</header>
+<div id="notice" role="alert" hidden></div>
+<main id="content" hidden>
+  <section aria-labelledby="volumes-title">
+    <h2 id="volumes-title"></h2>
+    <div id="volumes"></div>
+  </section>
+  <section aria-labelledby="growth-title">
+    <div class="bar">
+      <h2 id="growth-title"></h2>
+      <div id="windows" role="group"></div>
+      <p id="window-line"></p>
+    </div>
+    <div id="growth"></div>
+  </section>
+  <p id="footnote"></p>
+</main>
+<dialog id="settings" aria-labelledby="settings-title"></dialog>
+</body>
+</html>

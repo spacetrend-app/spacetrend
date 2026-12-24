@@ -1,0 +1,40 @@
+[Unit]
+Description=SpaceTrend folder growth history
+After=network.target
+StartLimitBurst=5
+StartLimitIntervalSec=60
+
+[Service]
+Type=simple
+User=@APPID@
+Group=@APPID@
+WorkingDirectory=/usr/local/@APPID@
+ExecStart=/usr/local/@APPID@/bin/spacetrend
+Environment=PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+TimeoutStartSec=30
+TimeoutStopSec=10
+
+# Never add PrivateTmp: on TOS /var/api is a link to /tmp/api.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/usr/local/@APPID@/data /usr/local/@APPID@/logs /var/api
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+LockPersonality=true
+SystemCallArchitectures=native
+# The kernel refuses every IP socket: SpaceTrend cannot use the network.
+RestrictAddressFamilies=AF_UNIX
+
+MemoryMax=256M
+CPUQuota=50%
+Nice=10
+IOSchedulingClass=idle
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

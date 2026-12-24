@@ -1,0 +1,7 @@
+#!/bin/bash
+# The app user is created by TOS. Never create it here.
+set -e
+mkdir -p "/usr/local/@APPID@/data" "/usr/local/@APPID@/logs"
+# On TOS /var/api is a link to /tmp/api; a dangling link must not stop the installation.
+mkdir -p /var/api || echo "@APPID@: /var/api is not available yet" >&2
+exit 0

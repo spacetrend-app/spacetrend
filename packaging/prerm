@@ -1,0 +1,10 @@
+#!/bin/bash
+set -e
+UNIT="@APPID@.service"
+
+systemctl stop "$UNIT" 2>/dev/null || true
+# On upgrade the service stays enabled.
+if [ "$1" = "remove" ] || [ "$1" = "deconfigure" ]; then
+    systemctl disable "$UNIT" 2>/dev/null || true
+fi
+exit 0
