@@ -23,11 +23,13 @@ import growth
 import scanner
 from store import Store
 
+APP_ID, VERSION = "@APPID@", "@VERSION@"         # filled in by build.py
 APP_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STATIC = {"": "index.html", "index.html": "index.html", "app.js": "app.js",
           "styles.css": "styles.css"}
 TYPES = {".html": "text/html", ".js": "text/javascript", ".css": "text/css"}
 MAX_BODY = 64 * 1024
+SOCKET_RETRY = 5        # seconds between two attempts to create the socket
 RETRY = 3600            # seconds to wait after a failed scan
 
 
@@ -52,6 +54,7 @@ class App:
         self.progress = None            # a dict while a scan is running
         self.retry_after = 0.0
         self.last_attempt = None        # {"started", "status"} of the last scan since the start
+        self.scan_lock = threading.Lock()       # held while a scan runs or the history is deleted
         self.growth_lock, self.growth_cache = threading.Lock(), {}
         self.store = None
         self.open_store()
@@ -89,7 +92,8 @@ class App:
             return self.open_store()
         if self.scan_requested or self.due():
             self.scan_requested = False
-            self.scan()
+            with self.scan_lock:
+                self.scan()
 
     def scan(self) -> None:
         started, status = self.clock(), "failed"
@@ -107,6 +111,9 @@ class App:
             self.progress = None
 
     def run_scheduler(self) -> None:
+        if sys.platform == "linux":     # there this lowers the priority of this thread only
+            with contextlib.suppress(OSError):
+                os.setpriority(os.PRIO_PROCESS, threading.get_native_id(), 10)
         while not self.stop.is_set():
             try:
                 self.tick()
@@ -126,7 +133,8 @@ class App:
                          "version": self.version}
         routes = {("GET", "status"): self.api_status, ("GET", "growth"): self.api_growth,
                   ("GET", "volumes"): self.api_volumes, ("GET", "settings"): self.api_settings,
-                  ("POST", "settings"): self.api_save, ("POST", "scan"): self.api_scan}
+                  ("POST", "settings"): self.api_save, ("POST", "scan"): self.api_scan,
+                  ("POST", "erase"): self.api_erase}
         if (method, name) not in routes:
             known = any(n == name for _, n in routes)
             raise ApiError(405 if known else 404, "method" if known else "not_found")
@@ -219,6 +227,22 @@ class App:
         self.scan_requested = True
         self.wake.set()
         return 202, {"started": True}
+
+    def api_erase(self, query, body):
+        """Deletes the history and the settings. Nothing is scanned until folders are ticked again."""
+        if body != {"confirm": "erase"}:
+            raise ApiError(400, "not_confirmed")
+        if not self.scan_lock.acquire(blocking=False):
+            raise ApiError(409, "already_running")
+        try:
+            self.store.erase()
+            self.last_attempt = None
+            with self.growth_lock:
+                self.growth_cache.clear()
+        finally:
+            self.scan_lock.release()
+        log("INFO", "store", "history and settings deleted on request")
+        return 200, {"erased": True}
 
 
 def authorized(headers) -> bool:
@@ -345,45 +369,81 @@ class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
             os.unlink(path)
         super().__init__(path, Handler)
         os.chmod(path, 0o660)
+        self.path, self.inode, self.closing = path, os.lstat(path).st_ino, False
+        self.next_check = 0.0
+
+    def is_own_socket(self) -> bool:
+        try:
+            return os.lstat(self.path).st_ino == self.inode
+        except OSError:
+            return False
+
+    def service_actions(self) -> None:
+        """Called about twice a second. Ends serve_forever() when the service stops, or when
+        something emptied /tmp/api: then main() creates the socket again."""
+        if self.closing or time.monotonic() < self.next_check:
+            return
+        self.next_check = time.monotonic() + 0.4
+        if self.app.stop.is_set() or not self.is_own_socket():
+            self.closing = True
+            threading.Thread(target=self.shutdown).start()
+
+    def server_close(self) -> None:
+        super().server_close()
+        if self.is_own_socket():
+            with contextlib.suppress(OSError):
+                os.unlink(self.path)
 
     def handle_error(self, request, client_address) -> None:
         pass        # a browser that closes the connection early is not an error
 
 
+def serve(app: App, path: str) -> None:
+    """Serves until the app stops. A missing socket folder is waited for, not fatal."""
+    reported = False
+    while not app.stop.is_set():
+        try:
+            server = Server(path, app)
+        except OSError as error:
+            if not reported:
+                log("ERROR", "main", f"cannot create the platform socket yet: {type(error).__name__}")
+            reported = True
+            app.stop.wait(SOCKET_RETRY)
+            continue
+        reported = False
+        log("INFO", "main", f"version {app.version} listening on the platform socket")
+        try:
+            server.serve_forever(poll_interval=0.5)
+        finally:
+            server.server_close()
+
+
 def main() -> int:
-    with open(os.path.join(APP_DIR, "config.ini"), encoding="utf-8") as file:
-        config = json.load(file)
     parser = argparse.ArgumentParser(description="SpaceTrend service")
     parser.add_argument("--root", default="/", help="folder that contains Volume1, Volume2, ...")
     parser.add_argument("--data", default=os.path.join(APP_DIR, "data"))
     parser.add_argument("--web", default=APP_DIR)
-    parser.add_argument("--socket", default=f"/var/api/{config['id']}.sock")
+    parser.add_argument("--socket", default=f"/var/api/{APP_ID}.sock")
     args = parser.parse_args()
     if hasattr(os, "geteuid") and os.geteuid() == 0:
         log("ERROR", "main", "refusing to run as root")
         return 1
 
     os.umask(0o077)
-    app = App(config["id"], config["version"], args.root, args.data, args.web)
-    server = Server(args.socket, app)
+    app = App(APP_ID, VERSION, args.root, args.data, args.web)
     scheduler = threading.Thread(target=app.run_scheduler, name="scheduler")
 
     def stop(signum, frame):
         app.shutdown()
-        threading.Thread(target=server.shutdown).start()
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
 
     scheduler.start()
-    log("INFO", "main", f"version {app.version} listening on the platform socket")
     try:
-        server.serve_forever(poll_interval=0.5)
+        serve(app, args.socket)
     finally:
         app.shutdown()
         scheduler.join(8)
-        server.server_close()
-        with contextlib.suppress(FileNotFoundError):
-            os.unlink(args.socket)
     log("INFO", "main", "stopped")
     return 0
 

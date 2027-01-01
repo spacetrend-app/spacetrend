@@ -1,23 +1,20 @@
 #!/bin/bash
 set -e
 
-# dpkg also removes the link when TOS maps the app folder to a data volume with one,
-# so the documented physical folder of this app is cleaned as well.
-clean() {
-    for dir in "/usr/local/@APPID@" /Volume[0-9]*/@apps/@APPID@; do
-        [ -d "$dir" ] || continue
-        rm -f "$dir/index.html" "$dir/app.js" "$dir/styles.css"
-        # The history is deleted on purge only, never on remove or upgrade.
-        if [ "$1" = "purge" ]; then
-            rm -rf "$dir/data" "$dir/logs"
-        fi
-        rmdir "$dir/logs" "$dir" 2>/dev/null || true
-    done
-}
-
+# Removing the app deletes everything it created: page, history, settings, logs, socket.
+# An upgrade deletes nothing. dpkg also removes the link when TOS maps the app folder to a
+# data volume with one, so the documented physical folder of this app is cleaned as well.
 if [ "$1" = "remove" ] || [ "$1" = "purge" ]; then
     rm -f "/var/api/@APPID@.sock"
-    clean "$1"
+    for dir in /Volume[0-9]*/@apps/@APPID@ "/usr/local/@APPID@"; do
+        if [ -d "$dir" ] && [ ! -L "$dir" ]; then
+            rm -rf "$dir"
+        fi
+    done
+    if [ -L "/usr/local/@APPID@" ] && [ ! -e "/usr/local/@APPID@" ]; then
+        rm -f "/usr/local/@APPID@"      # a link that now points nowhere
+    fi
+    systemctl reset-failed "@APPID@.service" 2>/dev/null || true
 fi
 systemctl daemon-reload 2>/dev/null || true
 exit 0

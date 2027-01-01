@@ -1,6 +1,6 @@
 # SpaceTrend
 
-> Status: first release, tested on Ubuntu 22.04 but not yet on a TerraMaster NAS. See
+> Status: tested on Ubuntu 22.04 but not yet on a TerraMaster NAS. See
 > [What has not been tested](#what-has-not-been-tested).
 
 ## Overview
@@ -84,6 +84,10 @@ scans, fixed 1/7/30-day windows, causes, unexplained growth and a fill-date rang
 
 ### Privacy
 
+The full policy is [PRIVACY.md](PRIVACY.md): what is recorded, for how long, your rights,
+security, sharing (none) and deletion. Settings shows a summary and has a button that deletes
+all history and settings.
+
 By default only administrators can open SpaceTrend. The app cannot tell users apart:
 **everyone** who may open it can change the settings, tick any shared folder that the app
 user can read, start a scan, and see folder and file names from it, even if they cannot
@@ -97,7 +101,8 @@ So give the app user access only to folders whose names all users of the app may
 | Network: none | No TCP port and no outbound connections; the page is served through the TOS platform socket. The service may only create Unix sockets (`RestrictAddressFamilies=AF_UNIX`) |
 | File system: `/usr/local/spacetrend/data`, `/usr/local/spacetrend/logs` | History database and runtime data |
 | File system: `/var/api/spacetrend.sock` | Platform proxy socket |
-| User: `spacetrend` (system user, non-root, created by TOS) | Isolated service execution; no extra capabilities |
+| User: `spacetrend` (system user, non-root, created by TOS) | Isolated service execution; no extra capabilities. The app user owns only `data` and `logs` (mode 700); program, page and unit belong to root |
+| Root, for one short command before each start (`ExecStartPre=+`) | Creates `data`, `logs` and a missing `/tmp/api`, gives the first two to the app user, removes a leftover socket. The service itself never runs as root |
 | Shared folders: only those the administrator grants (read-only) | Reads names, sizes and timestamps; never opens file contents. Listing a folder can update its access time |
 
 TOS decides who is signed in and who may open the app. SpaceTrend additionally refuses
@@ -107,13 +112,14 @@ every data request without the TOS session cookie and a matching `X-Csrf-Token`.
 
 | Path (below `/usr/local/spacetrend/`) | Purpose | Format | Created When | Growth Bound / Rotation | Lifecycle |
 |---|---|---|---|---|---|
-| `data/spacetrend.db` | History and settings | SQLite | First start | Scans kept 180 days, daily volume figures 800 days; oldest scans are dropped above 200 MB. During a scan it can temporarily be larger | Kept on upgrade and removal, deleted on purge |
+| `data/spacetrend.db` | History and settings | SQLite | First start | Scans kept 180 days, daily volume figures 800 days; oldest scans are dropped above 200 MB. During a scan it can temporarily be larger | Kept on upgrade, deleted on removal |
 | `data/spacetrend.db-wal`, `-shm` | SQLite working files | SQLite | While running | Truncated after every scan | Normally removed by SQLite when the service stops |
-| `index.html`, `app.js`, `styles.css` | Page, unpacked from `webui.bz2` | Text | Installation | Fixed | Deleted on removal |
+| `index.html`, `app.js`, `styles.css` | Page (the same files are in `webui.bz2`) | Text | Installation | Fixed | Deleted on removal |
 | `logs/` | Reserved, stays empty; messages go to the systemd journal, without file or folder names | - | Installation | Empty | Deleted on removal |
 | `/var/api/spacetrend.sock` | Platform proxy socket | Unix socket | Start | - | Removed on stop |
 
-Nothing is written to `/tmp` or `/etc`.
+Nothing else is written to `/tmp`; on TOS `/var/api` is a link to `/tmp/api`. The package
+puts nothing into `/etc`; systemd creates its usual start-up link there.
 
 ## Configuration
 
@@ -137,6 +143,7 @@ Python standard library only. No dpkg is needed to build.
 ```bash
 python3 -m unittest discover -s tests   # tests
 tests/ubuntu_install.sh                 # real installation; for a CI runner only
+tests/ubuntu_tos.sh                     # situations that may exist on TOS; CI runner only
 python3 build.py                        # dist/*.deb and dist/*.sha256
 python3 tools/demo.py                   # local page with simulated data
 ```
@@ -165,14 +172,19 @@ a day, restart, upgrade, removal, reinstallation and purge. It runs once with a 
 folder and once with links like those described for TOS. The test itself creates the app user
 and registers the service unit, which TOS is documented to do.
 
+`.github/workflows/tos-situations.yml` starts, stops and removes the package when `/tmp/api` is
+missing as after a restart, the unit is not registered, the user is created late, `config.ini`
+is private, or the user number changed. It runs the published 1.0.0 the same way for comparison,
+and the official self-test tool (`-c`), which passes both versions.
+
 ### What has not been tested
 
 - Anything on TOS: installation, start, upgrade, removal, the proxy, login expiry, the
-  read-only grant, reading Btrfs volumes, the icon, start after a reboot, and whether App
-  Center removes or purges a package (the history is only deleted on purge).
+  read-only grant, reading Btrfs volumes, the icon and start after a real reboot. If App
+  Center updated an app by removing it first, the history would be lost.
 - A large scan under the 256 MB memory limit. On macOS, comparing two scans in which 150,000
   large files and 150,000 folders were renamed peaked at about 50 MB.
-- The official self-test tool.
+- The installation mode of the official self-test tool; it needs TOS.
 - The App Center texts were translated by machine and not reviewed by native speakers.
 
 ## Support

@@ -103,6 +103,17 @@ class Store:
             db.executemany("INSERT OR REPLACE INTO settings VALUES(?,?)",
                            [(k, json.dumps(v)) for k, v in values.items()])
 
+    def erase(self) -> None:
+        """Deletes everything that was recorded, also from the free pages of the file."""
+        with self.db() as db:
+            with db:
+                for table in ("scans", "scan_shares", "volume_samples", "folder_sizes",
+                              "large_files", "settings", *STAGING):
+                    db.execute(f"DELETE FROM {table}")
+            db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
+            db.execute("VACUUM")
+            db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
+
     # scans --------------------------------------------------------------------
     def begin_scan(self, started: float, floor: int) -> "ScanWriter":
         return ScanWriter(self, started, floor)

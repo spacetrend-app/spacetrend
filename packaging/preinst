@@ -1,7 +1,12 @@
 #!/bin/bash
 # The app user is created by TOS. Never create it here.
 set -e
-mkdir -p "/usr/local/@APPID@/data" "/usr/local/@APPID@/logs"
+APP_DIR="/usr/local/@APPID@"
+# TOS may map the app folder to a data volume; after an earlier removal the target can be missing.
+if [ -L "$APP_DIR" ] && [ ! -e "$APP_DIR" ]; then
+    mkdir -p "$(readlink -m "$APP_DIR")"
+fi
+mkdir -p "$APP_DIR/data" "$APP_DIR/logs"
 # On TOS /var/api is a link to /tmp/api; a dangling link must not stop the installation.
-mkdir -p /var/api || echo "@APPID@: /var/api is not available yet" >&2
+mkdir -p /var/api 2>/dev/null || mkdir -p -m 1777 "$(readlink -m /var/api)" || true
 exit 0

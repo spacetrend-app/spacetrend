@@ -95,12 +95,12 @@ echo "== remove and purge"
 check "dpkg removes the package" dpkg --remove $ID
 systemctl is-active $ID >/dev/null 2>&1 && bad "service is stopped" || ok "service is stopped"
 [ -e $SOCK ] && bad "socket is gone" || ok "socket is gone"
-[ -s "$REAL/data/$ID.db" ] && ok "history is kept on remove" || bad "history is kept on remove"
+[ -e "$REAL" ] && bad "history and program are deleted on remove" || ok "history and program are deleted on remove"
 [ -e $DIR ] && echo "app folder path still exists" || echo "dpkg removed the app folder path"
-[ $REAL = $DIR ] || [ -L $DIR ] || ln -s "$REAL" $DIR      # TOS prepares the folder again
+[ $REAL = $DIR ] || [ -L $DIR ] || { mkdir -p "$REAL"; ln -s "$REAL" $DIR; }      # TOS prepares the folder again
 check "dpkg installs it again" dpkg -i "$NEWER"
 check "answers after the new installation" up
-api GET settings | grep -q '"shares": \["/Volume1/photos"\]' && ok "history is used again" || bad "history is used again"
+api GET settings | grep -q '"shares": \[\]' && ok "starts empty again" || bad "starts empty again"
 dpkg --remove $ID; check "dpkg purges the package" dpkg --purge $ID
 [ -e "$REAL/data" ] && bad "history is deleted on purge" || ok "history is deleted on purge"
 echo "left in the app folder:"; ls -laR "$REAL/" 2>/dev/null || echo "(nothing)"

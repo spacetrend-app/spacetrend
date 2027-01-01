@@ -22,7 +22,7 @@ jobs:
         run: |
           /usr/bin/python3 build.py --out dist
           cp -r . "$RUNNER_TEMP/newer"
-          sed -i 's/"version": "1.0.0"/"version": "1.0.1"/' "$RUNNER_TEMP/newer/packaging/app.json"
+          sed -i 's/"version": "1.0.1"/"version": "1.0.2"/' "$RUNNER_TEMP/newer/packaging/app.json"
           (cd "$RUNNER_TEMP/newer" && /usr/bin/python3 build.py --out "$RUNNER_TEMP/dist2")
           for f in dist/*.deb; do dpkg-deb --info "$f"; dpkg-deb --contents "$f"; done
       - name: Install, scan, upgrade, remove

@@ -51,6 +51,13 @@ const TEXT = {
     grant: "To give access: Control Panel > Shared Folder > Edit > Permissions > Application user > {0} > Read-only. SpaceTrend never changes permissions itself.",
     noReadings: "No volume has been read yet.", noVolumes: "No volumes were found.", noShares: "No shared folders are visible to SpaceTrend.",
     save: "Save", saveScan: "Save and scan now", cancel: "Cancel",
+    privacy: "Privacy",
+    privacy1: "SpaceTrend works only on this NAS. Nothing is sent to the developer or to anyone else, and there is no sharing with third parties.",
+    privacy2: "Recorded: names, sizes and dates of folders and large files in the shared folders you tick, the space used on the volumes, and these settings. File contents are never opened.",
+    privacy3: "Kept for: folder and file records 180 days, daily volume readings 800 days, then deleted automatically. Settings stay until you change or delete them.",
+    privacy4: "Security: the service runs without administrator rights, uses no network, and only its own user can open the database.",
+    privacy5: "Your choice: untick folders or withdraw the read permission at any time. Delete everything with the button below or by removing the app. The full policy is in PRIVACY.md at the support address of the app.",
+    erase: "Delete all history and settings", eraseSure: "Really delete? This cannot be undone", eraseBusy: "A scan is running. Try again when it has finished.",
     badSettings: "These settings were not accepted. Check the values and try again.",
     foot: "Sizes are space used on disk; 1 GB = 1024 MB. Everyone who may open SpaceTrend can change its settings, tick any shared folder that SpaceTrend can read, and see folder and file names from it, even without access of their own.",
     ended: "Your TOS session ended. Sign in to TOS again, then reopen SpaceTrend.",
@@ -105,6 +112,13 @@ const TEXT = {
     grant: "授权方法：控制面板 > 共享文件夹 > 编辑 > 权限 > 应用用户 > {0} > 只读。SpaceTrend 不会自行更改权限。",
     noReadings: "还没有读取过存储卷。", noVolumes: "没有找到存储卷。", noShares: "SpaceTrend 看不到任何共享文件夹。",
     save: "保存", saveScan: "保存并立即扫描", cancel: "取消",
+    privacy: "隐私",
+    privacy1: "SpaceTrend 只在这台 NAS 上运行。不会向开发者或任何其他人发送数据，也不与第三方共享。",
+    privacy2: "记录内容：你勾选的共享文件夹中，文件夹和大文件的名称、大小、日期，存储卷的已用空间，以及这些设置。从不打开文件内容。",
+    privacy3: "保留期限：文件夹和文件记录 180 天，每日存储卷读数 800 天，到期自动删除。设置保留到你更改或删除为止。",
+    privacy4: "安全措施：服务没有管理员权限，不使用网络，数据库只有它自己的用户能打开。",
+    privacy5: "你的选择：可以随时取消勾选文件夹或收回读取权限。点下面的按钮或卸载应用即可删除全部数据。完整政策见应用支持地址中的 PRIVACY.md。",
+    erase: "删除全部历史和设置", eraseSure: "确定删除？无法恢复", eraseBusy: "正在扫描，请在扫描结束后重试。",
     badSettings: "设置未被接受，请检查填写的内容后重试。",
     foot: "大小为实际占用的磁盘空间，1 GB = 1024 MB。凡是能打开 SpaceTrend 的用户，都能更改设置、勾选 SpaceTrend 可以读取的任何共享文件夹，并看到其中的文件夹和文件名，即使他们自己没有访问权限。",
     ended: "TOS 登录已失效。请重新登录 TOS，然后再打开 SpaceTrend。",
@@ -444,6 +458,16 @@ async function openSettings() {
     dialog.close();
     if (scan) await startScan(); else await refresh();
   };
+  // The first click only asks. A confirm() box may be blocked inside the TOS window.
+  let sure = false;
+  const erase = el("button", { type: "button", onclick: () => run(async () => {
+    if (!sure) { sure = true; erase.textContent = t("eraseSure"); return; }
+    const reply = await call("erase", { confirm: "erase" });
+    if (reply.error) { sure = false; erase.textContent = t("erase"); busy.hidden = false; return; }
+    dialog.close();
+    await refresh();
+  }) }, t("erase"));
+  const busy = el("p", { className: "error", role: "alert", hidden: true }, t("eraseBusy"));
   dialog.replaceChildren(
     el("h2", { id: "settings-title" }, t("settings")),
     el("h3", {}, t("folders")),
@@ -451,6 +475,8 @@ async function openSettings() {
       : el("p", { className: "soft" }, t(data.volumes.length ? "noShares" : "noVolumes"))),
     el("p", { className: "soft" }, t("grant", data.app_user)),
     timeRow, largeRow, warnRow, problem,
+    el("details", { className: "privacy" }, el("summary", {}, t("privacy")),
+      [1, 2, 3, 4, 5].map((n) => el("p", { className: "soft" }, t(`privacy${n}`))), erase, busy),
     el("div", { className: "actions" },
       el("button", { type: "button", onclick: () => dialog.close() }, t("cancel")),
       el("button", { type: "button", onclick: () => run(() => save(false)) }, t("save")),

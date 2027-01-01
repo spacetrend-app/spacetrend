@@ -1,7 +1,7 @@
 [Unit]
 Description=SpaceTrend folder growth history
 After=network.target
-StartLimitBurst=5
+StartLimitBurst=20
 StartLimitIntervalSec=60
 
 [Service]
@@ -9,6 +9,10 @@ Type=simple
 User=@APPID@
 Group=@APPID@
 WorkingDirectory=/usr/local/@APPID@
+# Only this short preparation runs as root ("+"), the service itself never does. /var/api is a
+# link to /tmp/api, which may not exist yet after a restart of the NAS, and TOS may create the
+# application user after the package was unpacked. "-": a problem here must not prevent the start.
+ExecStartPre=-+/bin/sh -c 'd=/usr/local/@APPID@; mkdir -p $$d/data $$d/logs; chown -Rh @APPID@:@APPID@ $$d/data $$d/logs; chmod 700 $$d/data $$d/logs; mkdir -p -m 1777 "$$(readlink -m /var/api)"; rm -f /var/api/@APPID@.sock'
 ExecStart=/usr/local/@APPID@/bin/spacetrend
 Environment=PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 TimeoutStartSec=30
@@ -18,7 +22,8 @@ TimeoutStopSec=10
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
-ReadWritePaths=/usr/local/@APPID@/data /usr/local/@APPID@/logs /var/api
+# "-": a missing socket folder must not stop systemd from starting the service (226/NAMESPACE).
+ReadWritePaths=/usr/local/@APPID@/data /usr/local/@APPID@/logs -/var/api
 PrivateDevices=true
 ProtectKernelTunables=true
 ProtectKernelModules=true
@@ -30,10 +35,8 @@ SystemCallArchitectures=native
 # The kernel refuses every IP socket: SpaceTrend cannot use the network.
 RestrictAddressFamilies=AF_UNIX
 
+# The scan lowers its own priority; the page must answer quickly even on a busy NAS.
 MemoryMax=256M
-CPUQuota=50%
-Nice=10
-IOSchedulingClass=idle
 LimitNOFILE=65536
 
 [Install]

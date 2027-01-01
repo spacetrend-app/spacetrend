@@ -18,4 +18,4 @@ jobs:
           V=$(/usr/bin/python3 -c "import json; print(json.load(open('packaging/app.json'))['version'])")
           (cd dist && sha256sum -c *.sha256)
           gh release create "v$V" dist/*.deb dist/*.sha256 --target "$GITHUB_SHA" --title "v$V" \
-            --notes "First release for x86_64 and aarch64, TOS 7.0 or later. Tested on Ubuntu 22.04, not yet on a TerraMaster NAS; see the README."
+            --notes "See CHANGELOG.md. For x86_64 and aarch64, TOS 7.0 or later. Tested on Ubuntu 22.04, not yet on a TerraMaster NAS; see the README."

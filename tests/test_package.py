@@ -42,7 +42,8 @@ class PackageTest(unittest.TestCase):
         base = f"usr/local/{self.app['id']}/"
         data = self.part("x86_64", "data.tar.xz")
         self.assertEqual({n[len(base):]: oct(i.mode) for n, (i, _) in data.items() if i.isfile()}, {
-            "LICENSE": "0o644", "bin/forecast.py": "0o644", "bin/growth.py": "0o644",
+            "LICENSE": "0o644", "PRIVACY.md": "0o644", "index.html": "0o644", "app.js": "0o644",
+            "styles.css": "0o644", "bin/forecast.py": "0o644", "bin/growth.py": "0o644",
             "bin/scanner.py": "0o644", "bin/spacetrend": "0o755", "bin/store.py": "0o644",
             "config.ini": "0o644", "webui.bz2": "0o644", f"{self.app['id']}.lang": "0o644",
             f"images/icons/{self.app['id']}.svg": "0o644",
@@ -122,6 +123,28 @@ class PackageTest(unittest.TestCase):
         self.assertGreater(len(texts(english)), 60)
 
 
+class PrivacyTest(unittest.TestCase):
+    def test_the_policy_names_the_limits_the_program_uses(self):
+        store = (ROOT / "src/store.py").read_text("utf-8")
+        days, samples = (re.search(rf"^{n} = (\d+)", store, re.M)[1]
+                         for n in ("KEEP_SCAN_DAYS", "KEEP_SAMPLE_DAYS"))
+        english, chinese = (ROOT / "PRIVACY.md").read_text("utf-8").split("\n---\n")
+        for text, unit in ((english, " days"), (chinese, " 天")):
+            self.assertTrue(days + unit in text and samples + unit in text and "200 MB" in text)
+            self.assertEqual(len(re.findall(r"^## \d", text, re.M)), 7)
+        page = (ROOT / "webui/app.js").read_text("utf-8")
+        for text in (f"{days} days", f"{samples} days", f"{days} 天", f"{samples} 天"):
+            self.assertIn(text, page)
+
+    def test_every_store_language_has_its_own_texts_within_the_limit(self):
+        texts = json.loads((ROOT / "packaging/lang.json").read_text("utf-8"))
+        self.assertEqual(len(texts), 26)
+        for part in range(3):
+            self.assertEqual(len({item[part] for item in texts.values()}), 26)
+        for code, (about, news, important) in texts.items():
+            self.assertLessEqual(max(map(len, (about, news, important.replace("@APPID@", "spacetrend")))), 512, code)
+
+
 class LifecycleTest(NasCase):
     """Runs the maintainer scripts in a throwaway prefix with a fake systemctl."""
 
@@ -135,6 +158,10 @@ class LifecycleTest(NasCase):
         for name in ("systemctl", "chown"):
             (tools / name).write_text(f'#!/bin/bash\necho "{name} $*" >> "{self.log}"\n')
             (tools / name).chmod(0o755)
+        # macOS has no "readlink -m"
+        (tools / "readlink").write_text(f'#!/bin/bash\nexec "{sys.executable}" -c '
+                                        '"import os,sys; print(os.path.realpath(sys.argv[1]))" "${@: -1}"\n')
+        (tools / "readlink").chmod(0o755)
         self.tools = tools
         self.env = {"PATH": f"{tools}:/usr/bin:/bin"}
         members = dict(build.read_ar(build.build(self.app, "x86_64")))
@@ -163,9 +190,14 @@ class LifecycleTest(NasCase):
         self.assertTrue((self.base / "data").is_dir() and (self.prefix / "var/api").is_dir())
         self.unpack()
         calls = self.run_script("postinst", "configure", "")
-        self.assertEqual(calls[1:], ["systemctl daemon-reload", f"systemctl enable {unit}",
-                                     f"systemctl restart {unit}"])
-        self.assertTrue(calls[0].startswith(f"chown -RH {self.app['id']}:{self.app['id']} "))
+        user = f"{self.app['id']}:{self.app['id']}"
+        self.assertEqual(calls, [f"chown -RH root:root {self.base}",
+                                 f"chown -Rh {user} {self.base}/data {self.base}/logs",
+                                 "systemctl daemon-reload", f"systemctl cat {unit}",
+                                 f"systemctl enable {unit}", f"systemctl reset-failed {unit}",
+                                 f"systemctl restart {unit}"])
+        for name in ("data", "logs"):
+            self.assertEqual((self.base / name).stat().st_mode & 0o777, 0o700)
         self.assertTrue((self.base / "index.html").is_file())
 
         history = self.base / "data/spacetrend.db"
@@ -177,15 +209,32 @@ class LifecycleTest(NasCase):
         self.assertIn(f"systemctl restart {unit}", self.run_script("postinst", "configure", "1.0.0"))
 
         self.assertEqual(self.run_script("prerm", "remove"),
-                         [f"systemctl stop {unit}", f"systemctl disable {unit}"])
+                         [f"systemctl stop {unit}", f"systemctl disable {unit}",
+                          f"systemctl disable --runtime {unit}"])
         for path, (info, _) in self.files.items():
             if info.isfile():
                 path.unlink()
         self.run_script("postrm", "remove")
-        self.assertFalse((self.base / "index.html").exists() or (self.base / "logs").exists())
-        self.assertEqual(history.read_text(), "history")
+        self.assertFalse(self.base.exists())        # nothing stays behind, not even the history
         self.run_script("postrm", "purge")
-        self.assertFalse((self.base / "data").exists())
+
+    def test_an_unregistered_unit_is_linked_until_the_next_restart(self):
+        (self.tools / "systemctl").write_text(
+            f'#!/bin/bash\necho "systemctl $*" >> "{self.log}"\n[ "$1" != cat ]\n')
+        self.run_script("preinst", "install")
+        self.unpack()
+        self.assertIn(f"systemctl link --runtime {self.base}/init.d/{self.app['id']}.service",
+                      self.run_script("postinst", "configure", ""))
+
+    def test_failing_tools_do_not_stop_installation_or_removal(self):
+        for name in ("systemctl", "chown"):
+            (self.tools / name).write_text(f'#!/bin/bash\necho "{name} $*" >> "{self.log}"\nexit 1\n')
+        self.run_script("preinst", "install")
+        self.unpack()
+        self.run_script("postinst", "configure", "")
+        self.run_script("prerm", "remove")
+        self.run_script("postrm", "remove")
+        self.assertFalse(self.base.exists())
 
     def test_removal_also_cleans_the_volume_after_dpkg_dropped_the_link(self):
         real = self.prefix / "Volume1/@apps" / self.app["id"]
@@ -196,11 +245,11 @@ class LifecycleTest(NasCase):
         (real / "data/spacetrend.db").write_text("history")
         self.run_script("postrm", "upgrade", "1.0.1")
         self.assertTrue((real / "index.html").exists())
+        self.base.parent.mkdir(parents=True)
+        self.base.symlink_to(real)
         self.run_script("postrm", "remove")
-        self.assertEqual([p.name for p in real.iterdir()], ["data"])
-        self.assertEqual((real / "data/spacetrend.db").read_text(), "history")
+        self.assertFalse(real.exists() or self.base.is_symlink())
         self.run_script("postrm", "purge")
-        self.assertFalse(real.exists())
         self.assertTrue(other.is_dir())
 
     def test_the_data_folder_is_handed_over_through_a_linked_app_folder(self):
@@ -217,19 +266,20 @@ class LifecycleTest(NasCase):
         self.run_script("preinst", "install")
         self.unpack()
         self.run_script("postinst", "configure", "")
-        for name in ("data", "logs", "config.ini"):
+        for name in ("data", "logs", "config.ini", "bin/spacetrend"):
             self.assertEqual((real / name).stat().st_gid, groups[0], name)
 
-    def test_missing_bzip2_or_socket_folder_do_not_stop_the_installation(self):
-        (self.tools / "tar").write_text("#!/bin/bash\nexit 2\n")
-        (self.tools / "tar").chmod(0o755)
+    def test_missing_folders_do_not_stop_the_installation(self):
         (self.prefix / "var").mkdir(parents=True)
         (self.prefix / "var/api").symlink_to(self.prefix / "missing/api")
+        self.base.parent.mkdir(parents=True)
+        self.base.symlink_to(self.prefix / "Volume1/@apps" / self.app["id"])
         self.run_script("preinst", "install")
         self.unpack()
         calls = self.run_script("postinst", "configure", "")
         self.assertIn(f"systemctl restart {self.app['id']}.service", calls)
-        self.assertTrue((self.base / "index.html").is_file())       # unpacked with Python
+        self.assertTrue((self.prefix / "missing/api").is_dir())
+        self.assertTrue((self.base / "index.html").is_file())
 
     def test_an_aborted_upgrade_or_removal_starts_the_service_again(self):
         unit = self.app["id"] + ".service"

@@ -25,6 +25,8 @@ HERE = Path(__file__).resolve().parent
 ARCHITECTURES = {"x86_64": "amd64", "aarch64": "arm64"}     # TOS name: Debian name
 SCRIPTS = ("preinst", "postinst", "prerm", "postrm")
 WEB_FILES = ("index.html", "app.js", "styles.css")
+# Not used at run time: the page and the files below lie in the app folder from the start.
+DOCUMENTS = ("LICENSE", "PRIVACY.md")
 MODULES = ("scanner.py", "store.py", "growth.py", "forecast.py")
 LANGUAGES = ("zh-cn zh-hk en-us ko-kr ja-jp de-de fr-fr it-it es-es hu-hu pl-pl tr-tr ru-ru pt-pt "
              "cs-cz da-dk nl-nl nb-no sv-se el-gr ro-ro th-th vi-vn id-id ar-sa he-il").split()
@@ -119,7 +121,9 @@ def build(app: dict, platform: str) -> bytes:
         f"init.d/{app['id']}.service": (0o644, text("packaging/app.service")),
         "webui.bz2": (0o644, bz2.compress(web, 9)),
         "bin/spacetrend": (0o755, text("src/spacetrend.py")),
-        "LICENSE": (0o644, text("LICENSE")),
+        **{name: (0o644, text(name)) for name in DOCUMENTS},
+        # The same files as in webui.bz2, which TOS requires: the page does not depend on unpacking.
+        **{name: (0o644, text(f"webui/{name}")) for name in WEB_FILES},
         **{f"bin/{name}": (0o644, text(f"src/{name}")) for name in MODULES},
     }
     files = {base + name: item for name, item in files.items()}
@@ -200,7 +204,7 @@ def check_package(content: bytes, platform: str, app_id: str) -> list:
 
     base = f"usr/local/{app_id}/"
     for required in ("config.ini", f"{app_id}.lang", f"images/icons/{app_id}.svg",
-                     f"init.d/{app_id}.service", "webui.bz2", "bin/spacetrend"):
+                     f"init.d/{app_id}.service", "webui.bz2", "bin/spacetrend", "PRIVACY.md", *WEB_FILES):
         expect(base + required in data, f"missing file: {required}")
     if problems:
         return problems
@@ -266,7 +270,7 @@ def check_package(content: bytes, platform: str, app_id: str) -> list:
                  "ProtectHome=true", "TimeoutStartSec=30", "TimeoutStopSec=10",
                  f"WorkingDirectory=/usr/local/{app_id}", "RestrictAddressFamilies=AF_UNIX",
                  f"ExecStart=/usr/local/{app_id}/bin/spacetrend",
-                 f"ReadWritePaths=/usr/local/{app_id}/data /usr/local/{app_id}/logs /var/api"):
+                 f"ReadWritePaths=/usr/local/{app_id}/data /usr/local/{app_id}/logs -/var/api"):
         expect(line in unit.splitlines(), f"unit: {line}")
     expect(not re.search(r"^(Restart|RestartSec|PrivateTmp|AmbientCapabilities)=", unit, re.M),
            "unit: forbidden setting")
@@ -281,6 +285,8 @@ def check_package(content: bytes, platform: str, app_id: str) -> list:
     # text files and page
     web = read_tar(bz2.decompress(data[base + "webui.bz2"][1]))
     expect(set(web) == {"", *WEB_FILES}, "webui.bz2 content")
+    expect(all(web[name][1] == data[base + name][1] for name in WEB_FILES if name in web),
+           "webui.bz2 differs from the page in the app folder")
     for name, (_, body) in {**meta, **data, **web}.items():
         if not name.endswith(".bz2"):
             expect(b"\r" not in body, f"CRLF line ending in {name}")

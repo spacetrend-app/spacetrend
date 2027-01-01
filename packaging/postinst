@@ -8,15 +8,21 @@ warn() { echo "@APPID@: $1" >&2; }
 case "$1" in
 configure)
     mkdir -p "$APP_DIR/data" "$APP_DIR/logs"
-    mkdir -p /var/api || warn "/var/api is not available yet"
-    # tar needs the bzip2 program; Python, which the app needs anyway, does not
-    tar -xjf "$APP_DIR/webui.bz2" -C "$APP_DIR" \
-        || python3 -I -m tarfile -e "$APP_DIR/webui.bz2" "$APP_DIR" \
-        || warn "could not unpack the page"
+    # Program, page and unit belong to root and are read-only for the service. Only the
+    # two folders it writes to belong to the app user, and nobody else can open them.
     # -H: TOS may map the app folder to a data volume with a symbolic link
-    chown -RH "@APPID@:@APPID@" "$APP_DIR" || warn "could not hand $APP_DIR to the app user"
+    chown -RH root:root "$APP_DIR" || warn "could not set the owner of $APP_DIR"
+    chmod -R go-w "$APP_DIR" || true
+    chmod 700 "$APP_DIR/data" "$APP_DIR/logs"
+    chown -Rh "@APPID@:@APPID@" "$APP_DIR/data" "$APP_DIR/logs" \
+        || warn "the app user does not exist yet; the service sets the owner when it starts"
     systemctl daemon-reload || true
-    systemctl enable "$UNIT" || true
+    # TOS registers the unit from the app folder. If it has not done so yet, a link that
+    # lasts until the next restart lets the service start now without getting in its way.
+    systemctl cat "$UNIT" >/dev/null 2>&1 \
+        || systemctl link --runtime "$APP_DIR/init.d/$UNIT" || warn "the service is not registered"
+    systemctl enable "$UNIT" || warn "the service is not enabled"
+    systemctl reset-failed "$UNIT" 2>/dev/null || true
     # restart, not start: after an upgrade the old process must not keep running
     systemctl restart "$UNIT" || warn "the service did not start"
     ;;

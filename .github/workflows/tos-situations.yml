@@ -1,0 +1,36 @@
+name: tos-situations
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-22.04, ubuntu-22.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    env:
+      OLD: https://github.com/spacetrend-app/spacetrend/releases/download/v1.0.0
+      TOOL: https://github.com/terramaster-tos/tos-app-pkg-tools/releases/download/v1.0.3-beta
+    steps:
+      - uses: actions/checkout@v7
+      - name: Get the published 1.0.0 and build this version
+        run: |
+          A=$(uname -m); mkdir old
+          curl -fsSL -o old/spacetrend_$A.deb "$OLD/spacetrend_$A.deb"
+          curl -fsSL "$OLD/spacetrend_$A.deb.sha256" | (cd old && sha256sum -c)
+          /usr/bin/python3 build.py --out dist
+      - name: 1.0.0 (report only)
+        run: sudo CI=true tests/ubuntu_tos.sh "old/spacetrend_$(uname -m).deb" "old/spacetrend_$(uname -m).deb" || echo "exit code $?"
+      - name: This version
+        run: sudo CI=true tests/ubuntu_tos.sh "dist/spacetrend_$(uname -m).deb" "old/spacetrend_$(uname -m).deb"
+      - name: Official self-test tool
+        if: always()
+        run: |
+          case $(uname -m) in x86_64) T=TOSAppSelfTestingTool_amd64;; *) T=TOSAppSelfTestingTool_arm64;; esac
+          mkdir tool; cd tool; curl -fsSL -O "$TOOL/$T"; curl -fsSL -O "$TOOL/SHA256SUMS"; sha256sum -c --ignore-missing SHA256SUMS; chmod +x $T
+          echo "-- 1.0.0"; ./$T -c ../old/spacetrend_$(uname -m).deb || echo "exit code $?"
+          echo "-- this version"; ./$T -c ../dist/spacetrend_$(uname -m).deb

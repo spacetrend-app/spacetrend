@@ -1,3 +1,4 @@
+import contextlib
 import http.client
 import json
 import os
@@ -259,6 +260,56 @@ class ApiTest(HttpCase):
         self.assertEqual(self.get("status")[0], 200)
 
 
+class EraseTest(HttpCase):
+    def test_erase_needs_a_session_and_a_confirmation(self):
+        self.app.store.save_settings({"warn_days": 5})
+        self.assertEqual(self.post("erase", {"confirm": "erase"}, {})[0], 401)
+        self.assertEqual(self.post("erase", {})[0], 400)
+        self.assertEqual(self.app.store.settings()["warn_days"], 5)
+
+    def test_erase_deletes_everything_and_stops_scanning(self):
+        folder = self.nas / "Volume1/photos-secretname"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "holiday-secretname.bin").write_bytes(b"x" * 3 * MB)
+        self.assertEqual(self.post("settings", {"shares": [str(folder)], "large_mb": 1})[0], 200)
+        self.app.scan()
+        self.assertTrue(self.app.store.last_scan())
+        self.assertEqual(self.post("erase", {"confirm": "erase"}), (200, {"erased": True}))
+        self.assertEqual(self.app.store.settings()["shares"], [])
+        status = self.get("status")[1]
+        self.assertIsNone(status["last_scan"])
+        self.assertIsNone(status["last_attempt"])
+        for path in self.data.iterdir():        # also not in the free pages of the database
+            self.assertNotIn(b"secretname", path.read_bytes(), path.name)
+
+    def test_erase_waits_for_a_running_scan(self):
+        with self.app.scan_lock:
+            self.assertEqual(self.post("erase", {"confirm": "erase"})[0], 409)
+
+
+class SocketTest(NasCase):
+    def test_the_socket_comes_back_after_somebody_deleted_it(self):
+        app = spacetrend.App("dev-spacetrend", "1.2.3", str(self.nas), str(self.data), str(ROOT / "webui"),
+                             lambda: self.now, self.statvfs)
+        path = self.folder / "api/x.sock"
+        thread = threading.Thread(target=spacetrend.serve, args=(app, str(path)))
+        thread.start()
+        try:
+            for _ in range(2):
+                for _ in range(100):
+                    with contextlib.suppress(OSError):
+                        self.assertEqual(request(str(path), "GET", "/health")[0], 200)
+                        break
+                    time.sleep(0.1)
+                else:
+                    self.fail("no answer")
+                path.unlink()
+        finally:
+            app.shutdown()
+            thread.join(10)
+        self.assertFalse(thread.is_alive())
+
+
 class ProcessTest(NasCase):
     """Runs the program exactly as it lies in the package."""
 
@@ -266,6 +317,7 @@ class ProcessTest(NasCase):
     def test_start_serve_and_stop(self):
         from tools import demo
         app, base = demo.unpack(self.folder)
+        (base / "config.ini").unlink()          # TOS owns that file: the service must not need it
         path = self.folder / "s.sock"
         stale = socket.socket(socket.AF_UNIX)
         stale.bind(str(path))                   # left behind by a crash
